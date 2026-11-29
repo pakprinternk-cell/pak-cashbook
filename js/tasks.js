@@ -10,6 +10,7 @@ import { rerender } from "./runtime.js";
 
 const TASKS_KEY = "pakprinter.tasks.v1";
 const SCHEDULED_KEY = "pakprinter.tasks.scheduled.v1";
+export const SNOOZE_MS = 5 * 60 * 1000;
 const pad = (n) => String(n).padStart(2, "0");
 
 export function todayISO(d = new Date()) {
@@ -45,6 +46,8 @@ export function saveTasks(list) {
 }
 
 export function taskDueMillis(t, now = new Date()) {
+  const snooze = Number(t?.snoozeUntil) || 0;
+  if (snooze > now.getTime()) return snooze;
   const [y, m, d] = String(t?.date || "").split("-").map(Number);
   const [hh, mm] = String(t?.time || "").split(":").map(Number);
   if (!y || !m || !d || !Number.isFinite(hh) || !Number.isFinite(mm)) {
@@ -66,6 +69,7 @@ export function addTask({ text, date, time }) {
     status: "pending",
     createdAt: Date.now(),
     notifiedAt: 0,
+    snoozeUntil: 0,
   };
   const list = loadTasks();
   list.push(task);
@@ -89,11 +93,25 @@ export function deferTask(id) {
   const list = loadTasks().map((t) => {
     if (t.id !== id) return t;
     const nextDate = t.date <= todayISO() ? tomorrow : t.date;
-    return { ...t, status: "pending", date: nextDate, notifiedAt: 0 };
+    return { ...t, status: "pending", date: nextDate, notifiedAt: 0, snoozeUntil: 0 };
   });
   saveTasks(list);
   scheduleAllReminders();
   return list;
+}
+
+/** Container click = alarm-style snooze: notification dobara 5 min baad. */
+export function snoozeTask(id, minutes = 5) {
+  const at = Date.now() + (Number(minutes) > 0 ? Number(minutes) : 5) * 60 * 1000;
+  const today = todayISO();
+  const list = loadTasks().map((t) => {
+    if (t.id !== id) return t;
+    /* Snoozed task ab Today mein dikhega — alarm snooze ki tarah. */
+    return { ...t, date: t.date > today ? today : t.date, snoozeUntil: at, notifiedAt: 0 };
+  });
+  saveTasks(list);
+  scheduleAllReminders();
+  return at;
 }
 
 export function todayTasks() {
@@ -196,7 +214,7 @@ async function fireReminder(id) {
   const task = loadTasks().find((t) => t.id === id);
   if (!task || task.notifiedAt) return;
 
-  const list = loadTasks().map((t) => (t.id === id ? { ...t, notifiedAt: Date.now() } : t));
+  const list = loadTasks().map((t) => (t.id === id ? { ...t, notifiedAt: Date.now(), snoozeUntil: 0 } : t));
   saveTasks(list);
 
   const body = `${task.text} · ${taskDateLabel(task)} ${taskTimeLabel(task)}`;

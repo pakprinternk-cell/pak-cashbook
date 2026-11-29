@@ -7,7 +7,7 @@ import { $, $$, esc, icon, openSheet, toast, fmtDateTime } from "../ui.js";
 import { hooks, ui, rerender, setTab } from "../runtime.js";
 import { syncConfigured } from "../sync.js";
 import {
-  addTask, completeTask, deferTask, todayTasks, pendingTasks, dueSoonTaskId,
+  addTask, completeTask, deferTask, snoozeTask, todayTasks, pendingTasks, dueSoonTaskId,
   taskDateLabel, taskTimeLabel, todayISO,
 } from "../tasks.js";
 
@@ -54,10 +54,13 @@ const todo = {
 
 function taskRowHTML(t, dueId) {
   const due = t.id === dueId;
-  return `<div class="todo-task ${due ? "due" : ""}">
+  const snoozeLeft = Math.ceil((Number(t.snoozeUntil) - Date.now()) / 60000);
+  const snoozed = snoozeLeft > 0;
+  return `<div class="todo-task ${due ? "due" : ""} ${snoozed ? "snoozed" : ""}"
+       data-task-snooze="${esc(t.id)}" title="Tap kar ke 5 minute snooze karein">
     <div class="todo-task-main">
       <b>${esc(t.text)}</b>
-      <small>${esc(taskDateLabel(t))} · ${esc(taskTimeLabel(t))}${due ? " · Abhi" : ""}</small>
+      <small>${esc(taskDateLabel(t))} · ${esc(taskTimeLabel(t))}${snoozed ? ` · Snooze ${snoozeLeft} min` : due ? " · Abhi" : ""}</small>
     </div>
     <div class="todo-actions">
       <button class="todo-btn done" type="button" data-task-complete="${esc(t.id)}">Complete</button>
@@ -388,6 +391,16 @@ export function bindHome(root = document) {
       ui.taskTab = "pending";
       rerender();
       toast("Task Pending tab mein hai — kal dobara aayega");
+    };
+  });
+
+  $$("[data-task-snooze]", root).forEach((row) => {
+    row.onclick = (e) => {
+      if (e.target.closest("[data-task-complete],[data-task-pending]")) return;
+      snoozeTask(row.dataset.taskSnooze, 5);
+      ui.taskTab = "today";
+      rerender();
+      toast("Snooze — 5 minute baad notification dobara aayega", "info", 4500);
     };
   });
 

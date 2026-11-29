@@ -168,8 +168,9 @@ function mergeCollection(localRecords, remoteRecords, deleted, collection, lastS
       : entry.local || entry.remote;
 
     const id = entry.local?.id || entry.remote?.id;
-    const deletedAt = asTime(deleted?.[collection]?.[id]);
-    if (deletedAt && deletedAt >= winner.time) continue;
+    /* Tombstone ko hamesha final maante hain. Koi bhi purana/stale device
+       same ID dobara bhej de to bhi deleted record wapas nahi aata. */
+    if (asTime(deleted?.[collection]?.[id])) continue;
 
     out.push(enrich(winner.rec, winner.side, entry.local, entry.remote, collection));
   }

@@ -312,8 +312,9 @@ function parseStamp(value, fallback = 0) {
   return Number.isFinite(n) && n > 0 ? n : fallback;
 }
 
-/* Deleted IDs travel inside the Transactions tab so the already-deployed
-   Apps Script (which only reads its existing tabs) can return them too. */
+/* Deleted IDs travel inside the StockImages tab so the already-deployed
+   Apps Script (which only reads its existing tabs) can return them too.
+   Transactions stays clean — no “Deleted” marker rows for the user to see. */
 const DELETE_PREFIX = "~del~|";
 function deleteMarker(row) {
   const cell = String(row?.[0] || "");
@@ -335,8 +336,7 @@ function deletionRows(state) {
       const at = Number(rawAt) || 0;
       if (!id || !at) continue;
       rows.push([
-        `${DELETE_PREFIX}${collection}|${id}|${at}`, stamp(at), "Deleted", "", "",
-        "", "", 0, "", stamp(at), stamp(at),
+        `${DELETE_PREFIX}${collection}|${id}|${at}`, stamp(at), "Deleted", "", "", stamp(at),
       ]);
     }
   }
@@ -354,7 +354,6 @@ export function buildValues(state) {
     t.description || "", t.account || "", t.amount, t.ref || "", stamp(t.createdAt),
     stamp(t.updatedAt || t.createdAt),
   ]);
-  txnRows.push(...deletionRows(state));
 
   const invRows = invoices.map((i) => [
     i.id, i.no, i.date, i.partyName || "",
@@ -427,6 +426,7 @@ export function buildValues(state) {
       ]);
     }
   }
+  stockImageRows.push(...deletionRows(state));
 
   const advanceRows = [];
   for (const a of state.vendorAdvances || []) {
@@ -551,13 +551,18 @@ export function applySheetImport(state, sheets) {
   const created = (v) => Date.parse(v) || Date.now();
 
   const importedDeleted = {};
-  const txnRows = rows(sheets.txns).filter((r) => {
+  const collectDeleted = (r) => {
     const marker = deleteMarker(r);
-    if (!marker) return true;
+    if (!marker) return false;
     const ids = importedDeleted[marker.collection] || (importedDeleted[marker.collection] = {});
     ids[marker.id] = marker.at;
-    return false;
-  });
+    return true;
+  };
+
+  /* Purane sheets me markers Transactions me the — unhe bhi padhte hain.
+     Naye sheets me markers StockImages me hote hain, Transactions saaf rehta hai. */
+  const txnRows = rows(sheets.txns).filter((r) => !collectDeleted(r));
+  for (const r of rows(sheets.stockImages)) collectDeleted(r);
   if (Object.keys(importedDeleted).length) {
     state.meta = state.meta || {};
     state.meta.deletedIds = importedDeleted;
@@ -815,6 +820,7 @@ export function applySheetImport(state, sheets) {
     if (Array.isArray(sheets.stockImages)) {
       const byId = new Map();
       for (const r of rows(sheets.stockImages)) {
+        if (deleteMarker(r)) continue;
         const id = String(r[0] || "").trim();
         if (!id) continue;
         const rec = byId.get(id) || { fileId: "", parts: [] };
