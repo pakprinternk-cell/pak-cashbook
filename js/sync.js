@@ -8,6 +8,8 @@
 
 import { Store } from "./store.js";
 import * as AS from "./appsscript.js";
+import { cloneState, mergeStates } from "./merge.js";
+import { rerender } from "./runtime.js";
 import { toast } from "./ui.js";
 
 export const syncState = {
@@ -85,13 +87,23 @@ export async function syncNow({ interactive = false, silent = false } = {}) {
 
   syncState.busy = true;
   syncState.error = "";
-  setChip("busy", "Saving…");
+  setChip("busy", "Sheet check ho raha hai…");
   try {
-    await AS.scriptPush(s, (step) => setChip("busy", step));
+    /* Pehle Sheet se data laain — purana phone data seedha push kar ke
+       doosre device ki nayi entries mitaane se bachate hain. */
+    const lastSync = Number(s.meta?.lastSync) || 0;
+    const remote = cloneState(s);
+    await AS.scriptPull(remote, (step) => setChip("busy", step));
+    const merged = mergeStates(s, remote, { lastSync });
+
+    await AS.scriptPush(merged, (step) => setChip("busy", step));
+    Store.state = merged;
     Store.flush();
+    Store.emit("sync");
+    rerender();
     syncState.busy = false;
     updateChip();
-    if (!silent) toast("Google Sheet mein save ho gaya");
+    if (!silent) toast("Sheet ke sath data update ho gaya");
     return true;
   } catch (e) {
     console.warn("script sync failed", e);

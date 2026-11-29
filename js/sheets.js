@@ -4,6 +4,7 @@
    ============================================================ */
 
 import { todayISO } from "./ui.js";
+import { SYNC_COLLECTIONS } from "./merge.js";
 
 const SCOPES = [
   "openid",
@@ -301,6 +302,47 @@ async function formatSpreadsheet(token, id) {
 /* --------------------------- push / pull --------------------------- */
 const stamp = (ms) => (ms ? new Date(ms).toISOString() : "");
 
+/** Old sheets have no Updated At column — fall back to Created At. */
+function parseStamp(value, fallback = 0) {
+  const s = String(value ?? "").trim();
+  if (!s) return fallback;
+  const ms = Date.parse(s);
+  if (Number.isFinite(ms)) return ms;
+  const n = Number(s);
+  return Number.isFinite(n) && n > 0 ? n : fallback;
+}
+
+/* Deleted IDs travel inside the Transactions tab so the already-deployed
+   Apps Script (which only reads its existing tabs) can return them too. */
+const DELETE_PREFIX = "~del~|";
+function deleteMarker(row) {
+  const cell = String(row?.[0] || "");
+  if (!cell.startsWith(DELETE_PREFIX)) return null;
+  const parts = cell.split("|");
+  if (parts.length < 4) return null;
+  const collection = parts[1];
+  const id = parts.slice(2, -1).join("|");
+  const at = Number(parts[parts.length - 1]) || parseStamp(row[1]) || parseStamp(row[9]);
+  if (!SYNC_COLLECTIONS.includes(collection) || !id || !at) return null;
+  return { collection, id, at };
+}
+
+function deletionRows(state) {
+  const rows = [];
+  const all = state.meta?.deletedIds || {};
+  for (const collection of SYNC_COLLECTIONS) {
+    for (const [id, rawAt] of Object.entries(all[collection] || {})) {
+      const at = Number(rawAt) || 0;
+      if (!id || !at) continue;
+      rows.push([
+        `${DELETE_PREFIX}${collection}|${id}|${at}`, stamp(at), "Deleted", "", "",
+        "", "", 0, "", stamp(at), stamp(at),
+      ]);
+    }
+  }
+  return rows;
+}
+
 export function buildValues(state) {
   const parties = [...state.parties].sort((a, b) => a.name.localeCompare(b.name));
   const txns = [...state.txns].sort((a, b) => (a.date < b.date ? -1 : a.date > b.date ? 1 : a.createdAt - b.createdAt));
@@ -310,12 +352,15 @@ export function buildValues(state) {
   const txnRows = txns.map((t) => [
     t.id, t.date, t.kind === "credit" ? "Credit" : "Debit", t.partyName || "", t.category || "",
     t.description || "", t.account || "", t.amount, t.ref || "", stamp(t.createdAt),
+    stamp(t.updatedAt || t.createdAt),
   ]);
+  txnRows.push(...deletionRows(state));
 
   const invRows = invoices.map((i) => [
     i.id, i.no, i.date, i.partyName || "",
     i.items.map((x) => `${x.name} x${x.qty}`).join(" | "),
     i.subtotal, i.discount, i.total, i.notes || "", stamp(i.createdAt),
+    stamp(i.updatedAt || i.createdAt),
   ]);
 
   const itemRows = [];
@@ -325,12 +370,13 @@ export function buildValues(state) {
     }
   }
 
-  const partyRows = parties.map((p) => [p.id, p.name, p.phone || "", p.type || "customer", p.opening || 0, p.notes || "", stamp(p.createdAt)]);
+  const partyRows = parties.map((p) => [p.id, p.name, p.phone || "", p.type || "customer", p.opening || 0, p.notes || "", stamp(p.createdAt), stamp(p.updatedAt || p.createdAt)]);
 
   const orderRows = orders.map((o) => [
     o.id, o.no, o.date, o.partyName || "", o.title || "", o.qty, o.saleRate, o.discount || 0,
     o.advance || 0, o.status || "active", o.readyDate || "", o.deliveryDate || "",
     o.invoiceId || "", o.stockId || "", o.notes || "", stamp(o.createdAt),
+    stamp(o.updatedAt || o.createdAt),
   ]);
 
   const processRows = [];
@@ -340,6 +386,7 @@ export function buildValues(state) {
         p.id, o.no, p.name, p.status || "pending", p.vendorName || "",
         p.startDate || "", p.date || "", p.unitPrice || 0, p.qty || 0, p.total || 0,
         p.skipped ? "Yes" : "", stamp(p.completedAt || o.createdAt),
+        stamp(p.updatedAt || p.completedAt || o.updatedAt || o.createdAt),
       ]);
     }
   }
@@ -349,7 +396,7 @@ export function buildValues(state) {
     .map((b) => [
       b.id, b.orderNo || "", b.orderTitle || "", b.vendorName || "", b.processName || "",
       b.date, b.unitPrice || 0, b.qty || 0, b.amount || 0, b.notes || "", stamp(b.createdAt),
-      b.ref || "",
+      b.ref || "", stamp(b.updatedAt || b.createdAt),
     ]);
 
   const stockRows = [...(state.stock || [])]
@@ -357,7 +404,7 @@ export function buildValues(state) {
     .map((s) => [
       s.id, s.name || "", s.qty || 0, s.costPrice || 0, s.salePrice || 0, s.date, s.notes || "",
       s.source || "manual", s.orderNo || "", s.partyName || "", s.status || "in",
-      s.deliveredQty || 0, stamp(s.createdAt),
+      s.deliveredQty || 0, stamp(s.createdAt), stamp(s.updatedAt || s.createdAt),
     ]);
 
   /* Images ko kabhi aik cell mein nahi rakhte — Google Sheets ka 50k
@@ -386,32 +433,34 @@ export function buildValues(state) {
     advanceRows.push([
       a.id, a.vendorName || "", a.date || "", "Advance", a.amount || 0,
       a.account || "", "", a.notes || "", stamp(a.createdAt),
+      stamp(a.updatedAt || a.createdAt),
     ]);
     for (const r of a.returns || []) {
       advanceRows.push([
         a.id, a.vendorName || "", r.date || "", "Return", r.amount || 0,
         r.account || "", "", r.notes || "", stamp(Date.parse(r.date) || a.createdAt),
+        stamp(a.updatedAt || a.createdAt),
       ]);
     }
     for (const adj of a.adjustments || []) {
       advanceRows.push([
         a.id, a.vendorName || "", adj.date || "", "Adjust", adj.amount || 0,
         "", adj.billId || "", [adj.billTitle, adj.notes].filter(Boolean).join(" · "),
-        stamp(Date.parse(adj.date) || a.createdAt),
+        stamp(Date.parse(adj.date) || a.createdAt), stamp(a.updatedAt || a.createdAt),
       ]);
     }
   }
 
   return [
-    { range: "Transactions!A1", values: [["ID", "Date", "Type", "Party", "Category", "Description", "Account", "Amount", "Reference", "Created At"], ...txnRows] },
-    { range: "Invoices!A1", values: [["ID", "Invoice No", "Date", "Party", "Items", "Subtotal", "Discount", "Total", "Notes", "Created At"], ...invRows] },
+    { range: "Transactions!A1", values: [["ID", "Date", "Type", "Party", "Category", "Description", "Account", "Amount", "Reference", "Created At", "Updated At"], ...txnRows] },
+    { range: "Invoices!A1", values: [["ID", "Invoice No", "Date", "Party", "Items", "Subtotal", "Discount", "Total", "Notes", "Created At", "Updated At"], ...invRows] },
     { range: "InvoiceItems!A1", values: [["Invoice No", "Date", "Party", "Item", "Unit Price", "Qty", "Line Total"], ...itemRows] },
-    { range: "Parties!A1", values: [["ID", "Name", "Phone", "Type", "Opening Balance", "Notes", "Created At"], ...partyRows] },
-    { range: "Orders!A1", values: [["ID", "Order No", "Date", "Party", "Title", "Qty", "Sale Rate", "Discount", "Advance", "Status", "Ready Date", "Delivery Date", "Invoice ID", "Stock ID", "Notes", "Created At"], ...orderRows] },
-    { range: "OrderProcesses!A1", values: [["ID", "Order No", "Process", "Status", "Vendor", "Start Date", "Date", "Unit Price", "Qty", "Total", "Skipped", "Created At"], ...processRows] },
-    { range: "VendorBills!A1", values: [["ID", "Order No", "Order", "Vendor", "Process", "Date", "Unit Price", "Qty", "Amount", "Notes", "Created At", "Stock ID"], ...billRows] },
-    { range: "VendorAdvances!A1", values: [["ID", "Vendor", "Date", "Type", "Amount", "Account", "Bill ID", "Notes", "Created At"], ...advanceRows] },
-    { range: "Stock!A1", values: [["ID", "Name", "Qty", "Cost Price", "Sale Price", "Date", "Notes", "Source", "Order No", "Party", "Status", "Delivered Qty", "Created At"], ...stockRows] },
+    { range: "Parties!A1", values: [["ID", "Name", "Phone", "Type", "Opening Balance", "Notes", "Created At", "Updated At"], ...partyRows] },
+    { range: "Orders!A1", values: [["ID", "Order No", "Date", "Party", "Title", "Qty", "Sale Rate", "Discount", "Advance", "Status", "Ready Date", "Delivery Date", "Invoice ID", "Stock ID", "Notes", "Created At", "Updated At"], ...orderRows] },
+    { range: "OrderProcesses!A1", values: [["ID", "Order No", "Process", "Status", "Vendor", "Start Date", "Date", "Unit Price", "Qty", "Total", "Skipped", "Created At", "Updated At"], ...processRows] },
+    { range: "VendorBills!A1", values: [["ID", "Order No", "Order", "Vendor", "Process", "Date", "Unit Price", "Qty", "Amount", "Notes", "Created At", "Stock ID", "Updated At"], ...billRows] },
+    { range: "VendorAdvances!A1", values: [["ID", "Vendor", "Date", "Type", "Amount", "Account", "Bill ID", "Notes", "Created At", "Updated At"], ...advanceRows] },
+    { range: "Stock!A1", values: [["ID", "Name", "Qty", "Cost Price", "Sale Price", "Date", "Notes", "Source", "Order No", "Party", "Status", "Delivered Qty", "Created At", "Updated At"], ...stockRows] },
     { range: "StockImages!A1", values: [["Stock ID", "Item", "File ID / Data", "Part", "Of", "Chunk (base64)"], ...stockImageRows] },
   ];
 }
@@ -497,48 +546,71 @@ export function sheetDate(value, fallback = todayISO()) {
 
 /** Replace local state with sheet contents. */
 export function applySheetImport(state, sheets) {
-  const rows = (arr) => arr.slice(1).filter((r) => r && r[0]);
+  const rows = (arr) => (Array.isArray(arr) ? arr : []).slice(1).filter((r) => r && r[0]);
   const num = (v) => Number(String(v ?? "0").replace(/[^0-9.\-]/g, "")) || 0;
+  const created = (v) => Date.parse(v) || Date.now();
 
-  state.txns = rows(sheets.txns).map((r) => ({
-    id: r[0],
-    date: sheetDate(r[1]),
-    kind: String(r[2] || "").toLowerCase().startsWith("deb") ? "debit" : "credit",
-    partyName: r[3] || "",
-    category: r[4] || "",
-    description: r[5] || "",
-    account: r[6] || "Cash",
-    amount: Number(String(r[7] ?? "0").replace(/[^0-9.\-]/g, "")) || 0,
-    ref: r[8] || "",
-    createdAt: Date.parse(r[9]) || Date.now(),
-    updatedAt: Date.now(),
-  }));
+  const importedDeleted = {};
+  const txnRows = rows(sheets.txns).filter((r) => {
+    const marker = deleteMarker(r);
+    if (!marker) return true;
+    const ids = importedDeleted[marker.collection] || (importedDeleted[marker.collection] = {});
+    ids[marker.id] = marker.at;
+    return false;
+  });
+  if (Object.keys(importedDeleted).length) {
+    state.meta = state.meta || {};
+    state.meta.deletedIds = importedDeleted;
+  }
 
-  state.invoices = rows(sheets.invoices).map((r) => ({
-    id: r[0],
-    no: r[1] || "",
-    date: sheetDate(r[2]),
-    partyName: r[3] || "",
-    partyId: "",
-    items: [],
-    subtotal: Number(String(r[5] ?? "0").replace(/[^0-9.\-]/g, "")) || 0,
-    discount: Number(String(r[6] ?? "0").replace(/[^0-9.\-]/g, "")) || 0,
-    total: Number(String(r[7] ?? "0").replace(/[^0-9.\-]/g, "")) || 0,
-    notes: r[8] || "",
-    createdAt: Date.parse(r[9]) || Date.now(),
-    updatedAt: Date.now(),
-  }));
+  state.txns = txnRows.map((r) => {
+    const at = created(r[9]);
+    return {
+      id: r[0],
+      date: sheetDate(r[1]),
+      kind: String(r[2] || "").toLowerCase().startsWith("deb") ? "debit" : "credit",
+      partyName: r[3] || "",
+      category: r[4] || "",
+      description: r[5] || "",
+      account: r[6] || "Cash",
+      amount: Number(String(r[7] ?? "0").replace(/[^0-9.\-]/g, "")) || 0,
+      ref: r[8] || "",
+      createdAt: at,
+      updatedAt: parseStamp(r[10], at),
+    };
+  });
 
-  state.parties = rows(sheets.parties).map((r) => ({
-    id: r[0],
-    name: r[1] || "Party",
-    phone: r[2] || "",
-    type: r[3] || "customer",
-    opening: Number(String(r[4] ?? "0").replace(/[^0-9.\-]/g, "")) || 0,
-    notes: r[5] || "",
-    createdAt: Date.parse(r[6]) || Date.now(),
-    updatedAt: Date.now(),
-  }));
+  state.invoices = rows(sheets.invoices).map((r) => {
+    const at = created(r[9]);
+    return {
+      id: r[0],
+      no: r[1] || "",
+      date: sheetDate(r[2]),
+      partyName: r[3] || "",
+      partyId: "",
+      items: [],
+      subtotal: Number(String(r[5] ?? "0").replace(/[^0-9.\-]/g, "")) || 0,
+      discount: Number(String(r[6] ?? "0").replace(/[^0-9.\-]/g, "")) || 0,
+      total: Number(String(r[7] ?? "0").replace(/[^0-9.\-]/g, "")) || 0,
+      notes: r[8] || "",
+      createdAt: at,
+      updatedAt: parseStamp(r[10], at),
+    };
+  });
+
+  state.parties = rows(sheets.parties).map((r) => {
+    const at = created(r[6]);
+    return {
+      id: r[0],
+      name: r[1] || "Party",
+      phone: r[2] || "",
+      type: r[3] || "customer",
+      opening: Number(String(r[4] ?? "0").replace(/[^0-9.\-]/g, "")) || 0,
+      notes: r[5] || "",
+      createdAt: at,
+      updatedAt: parseStamp(r[7], at),
+    };
+  });
 
   // invoice items (line details) — grouped by invoice number
   const itemRows = rows(sheets.items || []);
@@ -583,6 +655,7 @@ export function applySheetImport(state, sheets) {
       skipped: String(r[10] || "").toLowerCase() === "yes",
       billId: "",
       completedAt: Date.parse(r[11]) || 0,
+      updatedAt: parseStamp(r[12], Date.parse(r[11]) || 0),
     });
     processByOrder.set(key, list);
   }
@@ -591,6 +664,7 @@ export function applySheetImport(state, sheets) {
     state.orders = rows(sheets.orders).map((r) => {
       const no = r[1] || "";
       const partyName = r[3] || "";
+      const at = created(r[15]);
       return {
         id: r[0] || "",
         no,
@@ -609,8 +683,8 @@ export function applySheetImport(state, sheets) {
         stockId: r[13] || "",
         notes: r[14] || "",
         processes: processByOrder.get(String(no).trim()) || [],
-        createdAt: Date.parse(r[15]) || Date.now(),
-        updatedAt: Date.now(),
+        createdAt: at,
+        updatedAt: parseStamp(r[16], at),
       };
     });
 
@@ -632,6 +706,7 @@ export function applySheetImport(state, sheets) {
   if (Array.isArray(sheets.vendorBills)) {
     state.vendorBills = rows(sheets.vendorBills).map((r) => {
       const orderNo = r[1] || "";
+      const at = created(r[10]);
       return {
         id: r[0] || "",
         orderId: "",
@@ -648,8 +723,8 @@ export function applySheetImport(state, sheets) {
         notes: r[9] || "",
         source: orderNo ? "" : "purchase",
         ref: r[11] || "",
-        createdAt: Date.parse(r[10]) || Date.now(),
-        updatedAt: Date.now(),
+        createdAt: at,
+        updatedAt: parseStamp(r[12], at),
       };
     });
     // keep the process.billId link after import
@@ -671,15 +746,17 @@ export function applySheetImport(state, sheets) {
       const amount = num(r[4]);
       const vendorName = r[1] || "";
       const vendorId = byName.get(String(vendorName).trim().toLowerCase()) || "";
+      const at = created(r[8]);
       let a = byId.get(id);
       if (!a) {
         a = {
           id, vendorId, vendorName, amount: 0, date, account: r[5] || "Cash",
           notes: "", returns: [], adjustments: [],
-          createdAt: Date.parse(r[8]) || Date.now(), updatedAt: Date.now(),
+          createdAt: at, updatedAt: parseStamp(r[9], at),
         };
         byId.set(id, a);
       }
+      a.updatedAt = Math.max(a.updatedAt || 0, parseStamp(r[9], at));
       if (type === "return") {
         a.returns.push({
           id: `vr_${id}_${a.returns.length + 1}`, date, amount,
@@ -705,28 +782,32 @@ export function applySheetImport(state, sheets) {
   );
 
   if (Array.isArray(sheets.stock)) {
-    state.stock = rows(sheets.stock).map((r) => ({
-      id: r[0] || "",
-      name: r[1] || "Stock",
-      qty: num(r[2]),
-      costPrice: num(r[3]),
-      salePrice: num(r[4]),
-      date: sheetDate(r[5]),
-      notes: r[6] || "",
-      source: r[7] || "manual",
-      orderNo: r[8] || "",
-      partyName: r[9] || "",
-      partyId: byName.get(String(r[9] || "").trim().toLowerCase()) || "",
-      status: String(r[10] || "in").toLowerCase() === "delivered" ? "delivered" : "in",
-      deliveredQty: num(r[11]),
-      image: oldStockImages.get(r[0])?.image || "",
-      imageFileId: oldStockImages.get(r[0])?.imageFileId || "",
-      imageSyncedFp: oldStockImages.get(r[0])?.image
-        ? String(oldStockImages.get(r[0]).image).length + ":" + String(oldStockImages.get(r[0]).image).slice(-40)
-        : "",
-      createdAt: Date.parse(r[12]) || Date.now(),
-      updatedAt: Date.now(),
-    }));
+    state.stock = rows(sheets.stock).map((r) => {
+      const at = created(r[12]);
+      const old = oldStockImages.get(r[0]) || {};
+      return {
+        id: r[0] || "",
+        name: r[1] || "Stock",
+        qty: num(r[2]),
+        costPrice: num(r[3]),
+        salePrice: num(r[4]),
+        date: sheetDate(r[5]),
+        notes: r[6] || "",
+        source: r[7] || "manual",
+        orderNo: r[8] || "",
+        partyName: r[9] || "",
+        partyId: byName.get(String(r[9] || "").trim().toLowerCase()) || "",
+        status: String(r[10] || "in").toLowerCase() === "delivered" ? "delivered" : "in",
+        deliveredQty: num(r[11]),
+        image: old.image || "",
+        imageFileId: old.imageFileId || "",
+        imageSyncedFp: old.image
+          ? String(old.image).length + ":" + String(old.image).slice(-40)
+          : "",
+        createdAt: at,
+        updatedAt: parseStamp(r[13], at),
+      };
+    });
     for (const s of state.stock) {
       const o = s.orderNo ? state.orders.find((x) => x.no === s.orderNo) : null;
       s.orderId = o ? o.id : "";

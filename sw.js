@@ -2,7 +2,7 @@
    Pak Printer — service worker (offline app shell)
    ============================================================ */
 
-const CACHE = "pak-printer-v1.1.0-3";
+const CACHE = "pak-printer-v1.1.0-4";
 
 const ASSETS = [
   "./",
@@ -15,6 +15,7 @@ const ASSETS = [
   "./js/ui.js",
   "./js/pdf-logo.js",
   "./js/pdf.js",
+  "./js/merge.js",
   "./js/sheets.js",
   "./js/sync.js",
   "./js/pin.js",

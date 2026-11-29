@@ -75,6 +75,7 @@ export function defaultState() {
       changed: 0,
       sheetId: "",
       sheetUrl: "",
+      deletedIds: {},
     },
     settings: {
       clientId: "",
@@ -188,6 +189,20 @@ export const Store = {
     }
   },
 
+  /** Sync tombstones — deleted records must not come back from the Sheet. */
+  markDeleted(collection, ids) {
+    const meta = this.state.meta || (this.state.meta = {});
+    const all = meta.deletedIds || (meta.deletedIds = {});
+    const map = all[collection] || (all[collection] = {});
+    const at = Date.now();
+    for (const id of Array.isArray(ids) ? ids : [ids]) {
+      if (!id) continue;
+      map[id] = Math.max(Number(map[id]) || 0, at);
+    }
+    const recent = Object.entries(map).sort((a, b) => Number(b[1]) - Number(a[1])).slice(0, 500);
+    all[collection] = Object.fromEntries(recent);
+  },
+
   /* ---------------- parties ---------------- */
   addParty({ name, phone = "", type = "customer", opening = 0, notes = "" }) {
     const p = {
@@ -227,6 +242,10 @@ export const Store = {
   deleteParty(id) {
     const s = this.state;
     const keepEntries = !this.partyHasDocs(id);
+    const removedTxns = keepEntries ? [] : s.txns.filter((t) => t.partyId === id).map((t) => t.id);
+    const removedInvoices = s.invoices.filter((i) => i.partyId === id).map((i) => i.id);
+    const removedBills = s.vendorBills.filter((b) => b.vendorId === id).map((b) => b.id);
+    const removedAdvances = (s.vendorAdvances || []).filter((a) => a.vendorId === id).map((a) => a.id);
     s.parties = s.parties.filter((p) => p.id !== id);
     if (keepEntries) {
       // Sirf wasooli/kharch wali "party" (jaise Gas Bill) hatayi ja rahi hai —
@@ -240,6 +259,11 @@ export const Store = {
     s.invoices = s.invoices.filter((i) => i.partyId !== id);
     s.vendorBills = s.vendorBills.filter((b) => b.vendorId !== id);
     s.vendorAdvances = (s.vendorAdvances || []).filter((a) => a.vendorId !== id);
+    this.markDeleted("parties", id);
+    this.markDeleted("txns", removedTxns);
+    this.markDeleted("invoices", removedInvoices);
+    this.markDeleted("vendorBills", removedBills);
+    this.markDeleted("vendorAdvances", removedAdvances);
     this.save("party");
   },
 
@@ -286,6 +310,7 @@ export const Store = {
 
   deleteTxn(id) {
     this.state.txns = this.state.txns.filter((t) => t.id !== id);
+    this.markDeleted("txns", id);
     this.save("txn");
   },
 
@@ -362,8 +387,12 @@ export const Store = {
     this.state.invoices = this.state.invoices.filter((i) => i.id !== id);
     // clear the link on any order that came from this invoice so no dangling ref remains
     for (const o of this.state.orders) {
-      if (o.invoiceId === id) o.invoiceId = "";
+      if (o.invoiceId === id) {
+        o.invoiceId = "";
+        o.updatedAt = Date.now();
+      }
     }
+    this.markDeleted("invoices", id);
     this.save("invoice");
   },
 
@@ -467,11 +496,19 @@ export const Store = {
     const o = this.order(id);
     if (!o) return false;
     const s = this.state;
+    const removedBills = s.vendorBills.filter((b) => b.orderId === id).map((b) => b.id);
+    const removedStock = s.stock.filter((x) => x.orderId === id).map((x) => x.id);
+    const removedTxns = s.txns.filter((t) => t.ref === id && t.category === "Order Advance").map((t) => t.id);
     s.orders = s.orders.filter((x) => x.id !== id);
     s.vendorBills = s.vendorBills.filter((b) => b.orderId !== id);
     s.stock = s.stock.filter((x) => x.orderId !== id);
     if (o.invoiceId) s.invoices = s.invoices.filter((i) => i.id !== o.invoiceId);
     s.txns = s.txns.filter((t) => !(t.ref === id && t.category === "Order Advance"));
+    this.markDeleted("orders", id);
+    this.markDeleted("vendorBills", removedBills);
+    this.markDeleted("stock", removedStock);
+    this.markDeleted("txns", removedTxns);
+    if (o.invoiceId) this.markDeleted("invoices", o.invoiceId);
     this.save("order");
     return true;
   },
@@ -691,28 +728,31 @@ export const Store = {
 
   deleteStock(id) {
     const row = this.stockItem(id);
-    const billIds = row && row.source === "purchase"
-      ? this.purchaseBills(id).map((b) => b.id)
-      : [];
+    const isPurchase = !!row && row.source === "purchase";
+    const billIds = isPurchase ? this.purchaseBills(id).map((b) => b.id) : [];
+    const removedBills = isPurchase ? this.state.vendorBills.filter((b) => {
+      if (b.source !== "purchase") return false;
+      if (b.ref) return b.ref === id;
+      return b.orderTitle === `Purchase: ${row.name}` && b.date === row.date;
+    }).map((b) => b.id) : [];
+    const removedTxns = isPurchase ? this.state.txns.filter((t) => {
+      if (t.ref === id) return true;
+      if (t.billId && billIds.includes(t.billId)) return true;
+      if (t.ref && billIds.includes(t.ref)) return true;
+      return false;
+    }).map((t) => t.id) : [];
     this.state.stock = this.state.stock.filter((s) => s.id !== id);
     if (row && row.source === "purchase") {
-      this.state.vendorBills = this.state.vendorBills.filter((b) => {
-        if (b.source !== "purchase") return true;
-        if (b.ref) return b.ref !== id;
-        // older/imported rows may not carry the stock reference
-        return !(b.orderTitle === `Purchase: ${row.name}` && b.date === row.date);
-      });
-      this.state.txns = this.state.txns.filter((t) => {
-        if (t.ref === id) return false;
-        if (t.billId && billIds.includes(t.billId)) return false;
-        if (t.ref && billIds.includes(t.ref)) return false;
-        return true;
-      });
+      this.state.vendorBills = this.state.vendorBills.filter((b) => !removedBills.includes(b.id));
+      this.state.txns = this.state.txns.filter((t) => !removedTxns.includes(t.id));
       for (const a of this.state.vendorAdvances || []) {
         a.adjustments = (a.adjustments || []).filter((adj) => !billIds.includes(adj.billId));
         a.updatedAt = Date.now();
       }
     }
+    this.markDeleted("stock", id);
+    this.markDeleted("vendorBills", removedBills);
+    this.markDeleted("txns", removedTxns);
     this.save("stock");
   },
 
@@ -940,6 +980,8 @@ export const Store = {
     const ids = new Set([a.txnId, ...(a.returns || []).map((r) => r.txnId)].filter(Boolean));
     this.state.txns = this.state.txns.filter((t) => !ids.has(t.id));
     this.state.vendorAdvances = this.state.vendorAdvances.filter((x) => x.id !== id);
+    this.markDeleted("vendorAdvances", id);
+    this.markDeleted("txns", [...ids]);
     this.save("advance");
   },
 
