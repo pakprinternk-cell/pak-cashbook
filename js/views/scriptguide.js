@@ -3,7 +3,6 @@
    ============================================================ */
 
 import { openSheet, toast, icon } from "../ui.js";
-import { CONFIG } from "../config.js";
 
 export const SCRIPT_CODE = `/** ============================================================
  *  PAK PRINTER - Cash Book  →  Google Sheet sync
@@ -12,9 +11,12 @@ export const SCRIPT_CODE = `/** ================================================
  *    Execute as: Me
  *    Who has access: Anyone
  *  Jo URL mile (…/exec) woh app mein paste karain.
+ *  TOKEN neeche apna strong secret likhein (20+ chars) aur
+ *  wohi token app Settings → Secret token me bhi daalein.
+ *  Purana script ho to uska existing TOKEN waisa hi rakhein.
  *  ============================================================ */
 
-var TOKEN = "${CONFIG.SCRIPT_TOKEN}";
+var TOKEN = "YAHAN_APNA_SECRET_TOKEN_LIKHEIN";
 var SHEET_NAME = "Pak Printer Cash Book";
 var PROPS = PropertiesService.getScriptProperties();
 
@@ -199,16 +201,16 @@ export function showScriptGuide() {
     body: `
       <div class="steps" style="margin-bottom:14px">
         <div class="step"><b>script.google.com</b> kholein → <b>New project</b>.</div>
-        <div class="step">Neeche wala code <b>Copy</b> karain aur poora purana code hata kar paste karain.</div>
+        <div class="step">Neeche wala code <b>Copy</b> karain aur poora purana code hata kar paste karain. <b>TOKEN</b> apna koi strong secret likhein (20+ chars); purana script chal raha ho to uska token waisa hi rakhein.</div>
         <div class="step">Save karain (💾). Project ka naam: <b>Pak Printer Sync</b>.</div>
         <div class="step"><b>Deploy</b> → <b>New deployment</b> → gear icon → <b>Web app</b>.</div>
         <div class="step"><b>Execute as:</b> Me &nbsp;·&nbsp; <b>Who has access:</b> Anyone → <b>Deploy</b>.</div>
         <div class="step"><b>Authorize access</b> → apna Google account → <b>Advanced</b> → <b>Go to Pak Printer Sync (unsafe)</b> → <b>Allow</b>.</div>
         <div class="step"><b>Web app URL</b> copy karain (…/exec par khatam hota hai).</div>
-        <div class="step">App mein <b>Settings → Free sync → set up</b> → URL paste → <b>Connect</b>.</div>
+        <div class="step">App mein <b>Settings → Free sync → set up</b> → URL <b>aur token dono</b> paste → <b>Connect</b>.</div>
       </div>
 
-      <div class="info-box" style="margin-bottom:12px">${icon("info")}<span>“Anyone” sirf is liye zaroori hai ke app bina Google login ke script ko call kar sake. Aap ka secret token bina kisi ko data nahi likh sakta. Sheet aap ki apni Drive mein banti hai aur stock pictures Drive mein <b>Pak Printer Stock Images</b> folder mein save hoti hain.</span></div>
+      <div class="info-box" style="margin-bottom:12px">${icon("info")}<span>“Anyone” sirf is liye zaroori hai ke app bina Google login ke script ko call kar sake. Secret token ab app code ya GitHub me nahi dikhta — woh sirf aapke Apps Script aur app Settings me rehta hai. URL + token dono ke bina koi data nahi padh/write kar sakta. Sheet aap ki apni Drive mein banti hai aur stock pictures Drive mein <b>Pak Printer Stock Images</b> folder mein save hoti hain.</span></div>
 
       <button class="btn primary block" data-copy>${icon("sheet")} Apps Script code copy karain</button>
       <div class="field" style="margin-top:10px">

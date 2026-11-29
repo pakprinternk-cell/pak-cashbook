@@ -66,7 +66,7 @@ export function renderSettings() {
         <span class="set-ic" style="color:${scriptOn ? "var(--green)" : "var(--amber)"}">${icon("sheet")}</span>
         <span class="set-main">
           <span class="set-title" style="display:block">${scriptOn ? (scriptActive ? "Connected — active sync" : "Configured") : "Not connected"}</span>
-          <span class="set-sub" style="display:block">${scriptOn ? "Apps Script · aap ki apni Drive" : "Sirf 1 URL — koi Google login nahi"}</span>
+          <span class="set-sub" style="display:block">${scriptOn ? "Apps Script · aap ki apni Drive" : "URL + token — koi Google login nahi"}</span>
         </span>
         <span class="badge ${scriptOn ? "green" : "amber"}">${scriptOn ? "ON" : "OFF"}</span>
       </div>
@@ -76,9 +76,9 @@ export function renderSettings() {
           ? `${setItem({ ic: "sync", title: "Abhi sync karain", sub: pending ? `${pending} entry pending` : s.meta.lastSync ? `Aakhri sync: ${fmtDate(new Date(s.meta.lastSync).toISOString().slice(0, 10))}` : "Pehli dafa sheet banegi", action: "data-script-sync" })}
              ${scriptSheet ? setItem({ ic: "sheet", title: "Google Sheet kholein", sub: "Drive mein Cash Book", action: "data-script-open" }) : ""}
              ${setItem({ ic: "download", title: "Sheet se data wapas laain", sub: "Phone ka data sheet se replace hoga", action: "data-script-pull" })}
-             ${setItem({ ic: "edit", title: "Script URL badlain", sub: "Naya Web App URL", action: "data-script-setup" })}
+             ${setItem({ ic: "edit", title: "Script URL / token badlain", sub: "URL ya secret token update karein", action: "data-script-setup" })}
              ${setItem({ ic: "trash", title: "Free sync disconnect", sub: "Sheet Drive mein rahegi", action: "data-script-off", danger: true })}`
-          : setItem({ ic: "plus", title: "Free sync set up karain", sub: "5 minute · sirf 1 URL paste karna hai", action: "data-script-setup" })
+          : setItem({ ic: "plus", title: "Free sync set up karain", sub: "5 minute · URL aur token dono paste karein", action: "data-script-setup" })
       }
       ${setItem({ ic: "info", title: "Free sync guide", sub: "Apps Script kaise banayain (step by step)", action: "data-script-guide" })}
     </div>
@@ -325,9 +325,9 @@ function scriptSetupDialog() {
       </div>
       <div class="field">
         <label class="label">Secret token</label>
-        <input class="input" data-token value="${esc(st.scriptToken || CONFIG.SCRIPT_TOKEN)}" autocomplete="off" spellcheck="false" />
+        <input class="input" data-token value="${esc(st.scriptToken || "")}" required minlength="8" autocomplete="off" spellcheck="false" />
       </div>
-      <p class="auth-text" style="font-size:11.5px;margin:0 0 6px">URL ke aakhir mein <b>/exec</b> hona chahiye (…/dev nahi). Token script ke code mein pehle se likha hai — tabdeel na karain.</p>
+      <p class="auth-text" style="font-size:11.5px;margin:0 0 6px">URL ke aakhir mein <b>/exec</b> hona chahiye (…/dev nahi). Secret token ab code me nahi hai — Apps Script ke <code>var TOKEN = "..."</code> se copy karke yahan daalein. Kam az kam 8 characters zaroori hain.</p>
       <button class="btn ghost block sm" data-script-guide2>${icon("info")} Guide: script kaise banayain</button>`,
     footer: `<button class="btn ghost" data-cancel>Cancel</button><button class="btn primary" data-script-connect>Save &amp; Connect</button>`,
   });
@@ -345,7 +345,7 @@ function scriptSetupDialog() {
     if (!/^https:\/\/script\.google\.com\/macros\/s\/.+\/exec$/.test(u)) {
       return toast("Web App URL galat hai — …/exec par khatam hona chahiye", "err", 5000);
     }
-    if (t.length < 8) return toast("Token likhain", "err");
+    if (t.length < 8) return toast("Secret token likhain — Apps Script ke code se copy karein", "err", 4500);
 
     st.scriptUrl = u;
     st.scriptToken = t;
