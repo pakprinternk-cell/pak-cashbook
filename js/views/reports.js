@@ -4,7 +4,7 @@
 
 import { Store, todayISO } from "../store.js";
 import { $, $$, esc, icon, money, fmtDate, download, toast } from "../ui.js";
-import { ui, rerender, openParty } from "../runtime.js";
+import { ui, rerender, openParty, setTab } from "../runtime.js";
 import { openEntryDetail } from "./entries.js";
 import { amountsRevealed, displayAmount, openAmountUnlock } from "../privacy.js";
 
@@ -274,9 +274,7 @@ export function bindReports() {
     btn.onclick = () => openParty(btn.dataset.party);
   });
 
-  $("[data-goto-parties]")?.addEventListener("click", () => {
-    import("../runtime.js").then((m) => m.setTab("parties"));
-  });
+  $("[data-goto-parties]")?.addEventListener("click", () => setTab("parties"));
 
   $("[data-export]")?.addEventListener("click", () => {
     download(`pak-printer-entries-${todayISO()}.csv`, "\ufeff" + Store.csv("txns"), "text/csv;charset=utf-8");
