@@ -1,5 +1,5 @@
 /* ============================================================
-   Privacy — masked Hisab amounts + PIN/fingerprint reveal
+   Privacy — masked Hisab/Parties amounts + PIN/fingerprint reveal
    ------------------------------------------------------------
    Amounts live behind Rs XXXXX until the owner verifies.
    Reveal state is memory-only and is cleared on app lock.

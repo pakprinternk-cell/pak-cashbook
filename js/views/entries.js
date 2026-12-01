@@ -604,7 +604,6 @@ export function openReceipt(inv) {
         <div class="receipt-brand">
           <img src="assets/new-pak-printer-logo.png" alt="" />
           <b>PAK PRINTER</b>
-          <small>Printing Material</small>
         </div>
         <div class="rcpt-box">
           <div class="rcpt-meta">

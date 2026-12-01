@@ -10,6 +10,7 @@ import {
 import { createPdf, createStatementPdf } from "../pdf.js";
 import { newPartyDialog, openTxnModal, openInvoiceModal, openEntryDetail, openAdvanceDialog, openAdvanceDetail, openAdvanceReturnForVendor } from "./entries.js";
 import { ui, rerender, openParty, goBackToParties } from "../runtime.js";
+import { amountsRevealed, displayAmount, openAmountUnlock } from "../privacy.js";
 import { scheduleSync } from "../sync.js";
 
 function dueLabel(due, type = "customer") {
@@ -73,12 +74,19 @@ export function renderParties() {
         <div class="section-title" style="font-size:19px;letter-spacing:-.01em">Parties</div>
         <div class="section-title" style="font-size:11px;font-weight:500;color:var(--muted-2);margin-top:2px">${customers} customers · ${vendors} vendors</div>
       </div>
-      <button class="icon-btn" data-add-party aria-label="Nayi party" style="color:#ff8b82;background:var(--red-soft);border-color:rgba(227,58,50,.28)">${icon("plus")}</button>
+      <div style="display:flex;align-items:center;gap:8px">
+        <button class="bc-eye ${amountsRevealed() ? "on" : ""}" data-reveal-amounts type="button"
+                aria-label="${amountsRevealed() ? "Amounts chupayain" : "Amounts dikhain"}"
+                title="${amountsRevealed() ? "Amounts chupayain" : "PIN / fingerprint se dikhain"}">
+          ${icon(amountsRevealed() ? "eye-off" : "eye")}
+        </button>
+        <button class="icon-btn" data-add-party aria-label="Nayi party" style="color:#ff8b82;background:var(--red-soft);border-color:rgba(227,58,50,.28)">${icon("plus")}</button>
+      </div>
     </div>
 
     <div class="stat-grid" style="margin-bottom:12px">
-      <div class="stat"><div class="s-top">${icon("users")} Wasooli baqi</div><b class="${due > 0 ? "amt-due" : ""}">${money(due)}</b></div>
-      <div class="stat"><div class="s-top">${icon("wallet")} Dena baqi</div><b class="${payable > 0 ? "amt-out" : ""}">${money(payable)}</b></div>
+      <div class="stat"><div class="s-top">${icon("users")} Wasooli baqi</div><b class="${due > 0 ? "amt-due" : ""}">${displayAmount(due)}</b></div>
+      <div class="stat"><div class="s-top">${icon("wallet")} Dena baqi</div><b class="${payable > 0 ? "amt-out" : ""}">${displayAmount(payable)}</b></div>
     </div>
 
     <div class="search-wrap">${icon("search")}<input class="input" data-search placeholder="Party ka naam ya number search karain" value="${esc(ui.search)}" autocomplete="off" /></div>
@@ -103,6 +111,8 @@ export function bindParties() {
         openParty(p.id);
       }
     };
+
+  $("[data-reveal-amounts]")?.addEventListener("click", openAmountUnlock);
 
   const search = $("[data-search]");
   if (search) {

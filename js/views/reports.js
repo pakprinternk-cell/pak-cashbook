@@ -6,7 +6,7 @@ import { Store, todayISO } from "../store.js";
 import { $, $$, esc, icon, money, fmtDate, download, toast } from "../ui.js";
 import { ui, rerender, openParty, setTab } from "../runtime.js";
 import { openEntryDetail } from "./entries.js";
-import { amountsRevealed, displayAmount, openAmountUnlock } from "../privacy.js";
+import { MASKED_AMOUNT, amountsRevealed, displayAmount, openAmountUnlock } from "../privacy.js";
 
 const RANGES = [
   { id: "today", label: "Aaj" },
@@ -14,6 +14,9 @@ const RANGES = [
   { id: "month", label: "Is mahine" },
   { id: "all", label: "Sab" },
 ];
+
+const displaySignedAmount = (value, positive) =>
+  amountsRevealed() ? `${positive ? "+" : "−"}${money(value, { bare: true })}` : MASKED_AMOUNT;
 
 function rangeBounds(id) {
   const today = todayISO();
@@ -34,8 +37,8 @@ function chartHTML() {
         const label = new Date(r.d + "T00:00:00").toLocaleDateString("en-US", { weekday: "narrow" });
         return `<div class="bar-col">
           <div class="bars">
-            <span class="bar in" style="height:${Math.max(3, (r.credit / max) * 100)}%" title="In ${money(r.credit)}"></span>
-            <span class="bar out" style="height:${Math.max(3, (r.debit / max) * 100)}%" title="Out ${money(r.debit)}"></span>
+            <span class="bar in" style="height:${Math.max(3, (r.credit / max) * 100)}%" title="In ${displayAmount(r.credit)}"></span>
+            <span class="bar out" style="height:${Math.max(3, (r.debit / max) * 100)}%" title="Out ${displayAmount(r.debit)}"></span>
           </div>
           <span class="bar-label">${esc(label)}</span>
         </div>`;
@@ -54,7 +57,7 @@ function reportEntriesHTML(kind, b) {
         <button class="section-link" data-report-close>${icon("close")} Band</button>
       </div>
       ${rowsHTML || `<div class="empty">${icon(emptyIcon)}<b>${emptyTitle}</b><span>${emptySub}</span></div>`}
-      <div class="report-total">Total: <b class="${totalCls}">${money(total)}</b></div>
+      <div class="report-total">Total: <b class="${totalCls}">${displayAmount(total)}</b></div>
     </div>`;
 
   if (kind === "invoice") {
@@ -72,7 +75,7 @@ function reportEntriesHTML(kind, b) {
                 <span class="r-sub" style="display:block">${esc([inv.no, `${inv.items.length} item(s)`, fmtDate(inv.date)].filter(Boolean).join(" · "))}</span>
               </span>
               <span class="r-amt">
-                <b>${money(inv.total)}</b>
+                <b>${displayAmount(inv.total)}</b>
                 <small>Invoice</small>
               </span>
             </button>`
@@ -97,7 +100,7 @@ function reportEntriesHTML(kind, b) {
               <span class="r-sub" style="display:block">${esc([t.category, t.account, fmtDate(t.date)].filter(Boolean).join(" · "))}</span>
             </span>
             <span class="r-amt">
-              <b class="${isCredit ? "amt-in" : "amt-out"}">${isCredit ? "+" : "−"}${money(t.amount, { bare: true })}</b>
+              <b class="${isCredit ? "amt-in" : "amt-out"}">${displaySignedAmount(t.amount, isCredit)}</b>
               <small>${isCredit ? "Wasool" : "Kharch"}</small>
             </span>
           </button>`
@@ -185,7 +188,7 @@ export function renderReports() {
         <small class="stat-hint">${ui.reportKind === "invoice" ? "List neeche" : "List dekhein"}</small>
       </button>
       <button class="stat stat-btn ${ui.reportKind === "invoice" ? "on" : ""}" data-report-kind="invoice" type="button">
-        <div class="s-top">${icon("wallet")} Invoice value</div><b>${money(invoiceValue)}</b>
+        <div class="s-top">${icon("wallet")} Invoice value</div><b>${displayAmount(invoiceValue)}</b>
         <small class="stat-hint">${ui.reportKind === "invoice" ? "List neeche" : "List dekhein"}</small>
       </button>
     </div>
@@ -203,7 +206,7 @@ export function renderReports() {
                   ({ p, due }) => `<button class="row" data-party="${esc(p.id)}">
                     <span class="avatar ${""}">${esc(p.name.slice(0, 2).toUpperCase())}</span>
                     <span class="r-main" style="display:block"><span class="r-title" style="display:block">${esc(p.name)}</span><span class="r-sub" style="display:block">${p.phone ? esc(p.phone) : "No number"}</span></span>
-                    <span class="r-amt"><b class="amt-due">${money(due)}</b><small>Baqi</small></span>
+                    <span class="r-amt"><b class="amt-due">${displayAmount(due)}</b><small>Baqi</small></span>
                   </button>`
                 )
                 .join("")}</div>`
@@ -220,7 +223,7 @@ export function renderReports() {
     <div class="section">
       <div class="section-head">
         <div class="section-title">Kharch ki categories</div>
-        <span class="badge amber">${money(t.debit)}</span>
+        <span class="badge amber">${displayAmount(t.debit)}</span>
       </div>
       <div class="card pad" style="padding:8px 14px">
         ${
@@ -230,7 +233,7 @@ export function renderReports() {
                   ([name, val]) => `<div class="cat-row">
                     <span class="c-name">${esc(name)}</span>
                     <span class="cat-bar"><i style="width:${Math.max(4, (val / catMax) * 100)}%"></i></span>
-                    <span class="c-val num">${money(val)}</span>
+                    <span class="c-val num">${displayAmount(val)}</span>
                   </div>`
                 )
                 .join("")

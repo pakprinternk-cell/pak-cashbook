@@ -34,9 +34,11 @@ export function rerender() {
   }
 }
 
-/** Hisab amounts are revealed only while the Hisab tab is on screen. */
+/** Sensitive amounts (Hisab + Parties) show only while their tab is on screen. */
 function hideRevealedAmountsOnLeave() {
-  if (ui.tab === "reports") ui.reportAmountsRevealed = false;
+  if (ui.tab === "reports" || ui.tab === "parties" || ui.tab === "party") {
+    ui.reportAmountsRevealed = false;
+  }
 }
 
 export function setTab(tab) {
