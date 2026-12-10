@@ -392,6 +392,12 @@ export const Store = {
         o.updatedAt = Date.now();
       }
     }
+    // is invoice ke against katwi hui advance wapas open ho jaye
+    for (const a of this.state.vendorAdvances || []) {
+      const before = (a.adjustments || []).length;
+      a.adjustments = (a.adjustments || []).filter((adj) => adj.billId !== id);
+      if (a.adjustments.length !== before) a.updatedAt = Date.now();
+    }
     this.markDeleted("invoices", id);
     this.save("invoice");
   },
@@ -948,25 +954,44 @@ export const Store = {
     return a;
   },
 
-  /** Advance ka kuch/bhara hissa bill mein katwaya — naya cash entry nahi banta. */
+  /** Vendor invoice ke against kitna advance adjust ho chuka hai. */
+  invoiceAdvanceAdjusted(invoiceId) {
+    let n = 0;
+    for (const a of this.state.vendorAdvances || []) {
+      for (const adj of a.adjustments || []) {
+        if (adj.billId === invoiceId) n += Number(adj.amount) || 0;
+      }
+    }
+    return Math.round(n * 100) / 100;
+  },
+
+  /** Advance ka kuch/bhara hissa bill ya vendor invoice mein katwaya — naya cash entry nahi banta. */
   adjustVendorAdvance(id, data = {}) {
     const a = this.vendorAdvance(id);
     if (!a) throw new Error("Advance nahi mila");
-    const bill = this.vendorBill(data.billId);
-    if (!bill) throw new Error("Bill select karain");
-    if (bill.vendorId !== a.vendorId) throw new Error("Yeh bill is vendor ka nahi hai");
+    const billId = String(data.billId || "");
+    const bill = this.vendorBill(billId);
+    const invoice = bill ? null : this.invoice(billId);
+    if (!bill && !invoice) throw new Error("Bill ya invoice select karain");
+    if (bill && bill.vendorId !== a.vendorId) throw new Error("Yeh bill is vendor ka nahi hai");
+    if (invoice && invoice.partyId !== a.vendorId) throw new Error("Yeh invoice is vendor ki nahi hai");
     const amount = Math.round((Number(data.amount) || 0) * 100) / 100;
     if (!(amount > 0)) throw new Error("Amount likhain");
     const open = this.advanceStats(a).open;
     if (amount > open + 0.001) throw new Error("Bachi hui advance se zyada nahi");
-    const billDue = Math.max(0, (Number(bill.amount) || 0) - this.billPaid(bill.id));
+    const billDue = bill
+      ? Math.max(0, (Number(bill.amount) || 0) - this.billPaid(bill.id))
+      : Math.max(0, (Number(invoice.total) || 0) - this.invoiceAdvanceAdjusted(invoice.id));
     if (amount > billDue + 0.001) throw new Error("Bill se zyada nahi katwa sakte");
     a.adjustments.push({
       id: uid("vj_"),
       date: data.date || todayISO(),
       amount,
-      billId: bill.id,
-      billTitle: bill.orderTitle || bill.orderNo || "",
+      billId,
+      billTitle: bill
+        ? (bill.orderTitle || bill.orderNo || "Vendor bill")
+        : (invoice.no || "Invoice"),
+      kind: bill ? "bill" : "invoice",
       notes: String(data.notes || "").trim(),
     });
     a.updatedAt = Date.now();
@@ -1251,10 +1276,11 @@ export const Store = {
    */
   partyStats(partyId) {
     const p = this.party(partyId);
-    if (!p) return { invoiced: 0, billsTotal: 0, received: 0, paid: 0, due: 0, count: 0 };
+    if (!p) return { invoiced: 0, billsTotal: 0, received: 0, paid: 0, billsPaid: 0, due: 0, count: 0, advance: 0, advanceReturned: 0 };
     let invoiced = 0;
     let received = 0;
     let paid = 0;
+    let billsPaid = 0;
     let billsTotal = 0;
     let count = 0;
     for (const inv of this.state.invoices) {
@@ -1263,13 +1289,28 @@ export const Store = {
     for (const b of this.state.vendorBills) {
       if (b.vendorId === partyId) { billsTotal += b.amount; count++; }
     }
+    /* Vendor ke liye In/Out → Invoice bhi bill hota hai. Warna invoice
+       vendor statement mein dikhti thi magar Total bills / payable nahi badhta tha. */
+    if (p.type === "vendor") billsTotal += invoiced;
     for (const t of this.state.txns) {
       if (t.partyId !== partyId) continue;
       if (t.kind === "credit") { received += t.amount; count++; }
-      else { paid += t.amount; count++; }
+      else {
+        paid += t.amount;
+        /* Vendor advance cash out hai, bill payment nahi. Usay "Advance baqi"
+           mein alag dikhate hain warna wohi amount "Paid" aur "Advance baqi"
+           dono jagah nazar aati thi. Bill sy katwa hone par hi "Bills paid"
+           mein aata hai. */
+        if (t.category !== "Vendor Advance") billsPaid += t.amount;
+        count++;
+      }
     }
+    const advStats = p.type === "vendor"
+      ? this.vendorAdvanceStats(partyId)
+      : { open: 0, adjusted: 0, returned: 0 };
+    billsPaid += advStats.adjusted;
+    const advanceOpen = advStats.open;
     const opening = Math.max(0, Number(p.opening) || 0);
-    const advanceOpen = p.type === "vendor" ? this.vendorAdvanceStats(partyId).open : 0;
     const raw = opening + billsTotal - paid + received;
     const base = Math.max(0, raw);
     const advancePart = Math.min(Math.max(0, -raw), advanceOpen);
@@ -1278,8 +1319,11 @@ export const Store = {
         ? -base + advancePart
         : opening + invoiced - received - paid;
     return {
-      invoiced, billsTotal, received, paid, due: due || 0, count,
+      invoiced, billsTotal, received, paid,
+      billsPaid: Math.round(billsPaid * 100) / 100,
+      due: due || 0, count,
       advance: advanceOpen,
+      advanceReturned: advStats.returned,
     };
   },
 

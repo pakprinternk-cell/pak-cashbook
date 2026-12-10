@@ -185,7 +185,7 @@ export function renderParty(id) {
           <div style="text-align:right">
             <span>${isVendor ? "Total bills" : "Total invoice"}</span>
             <div style="font-size:13.5px;font-weight:650;margin-top:4px">${money(isVendor ? (st.billsTotal || 0) : st.invoiced)}</div>
-            ${isVendor ? `<div style="font-size:11px;color:var(--muted);margin-top:2px">Paid ${money(st.paid)}</div>` : ""}
+            ${isVendor ? `<div style="font-size:11px;color:var(--muted);margin-top:2px">Bills paid ${money(st.billsPaid || 0)}</div>` : ""}
             ${isVendor && adv.open > 0.5 ? `<div style="font-size:11px;color:var(--muted);margin-top:2px">Advance baqi ${money(adv.open)}</div>` : ""}
           </div>
         </div>
@@ -240,6 +240,7 @@ function ledgerRow(r) {
   const isInv = r.type === "invoice";
   const isBill = r.type === "bill";
   const isAdvance = String(r.type || "").startsWith("advance");
+  const isAdjust = r.type === "advance_adjust";
   const credit = r.type === "credit" || r.type === "advance_return";
   const entryType = isInv ? "invoice" : isBill ? "bill" : isAdvance ? "advance" : "txn";
   return `<button class="tl-item ${isInv ? "invoice" : credit ? "credit" : ""}" data-entry="${entryType}" data-id="${esc(r.id)}" style="width:100%;text-align:left;background:none;border:0">
@@ -248,7 +249,7 @@ function ledgerRow(r) {
         <div class="tl-title">${esc(r.title)}</div>
         <div class="tl-sub">${esc(relDay(r.date))}${r.sub ? " · " + esc(r.sub) : ""}</div>
       </div>
-      <div class="tl-amt ${credit ? "amt-in" : "amt-out"}">${credit ? "+ " : ""}${money(r.amount)}</div>
+      <div class="tl-amt ${isAdjust ? "amt-zero" : credit ? "amt-in" : "amt-out"}">${isAdjust ? "= " : credit ? "+ " : ""}${money(r.amount)}</div>
     </div>
   </button>`;
 }
@@ -416,9 +417,15 @@ export function statementLines(p, range = null) {
   const owner = Store.ownerInfo();
   const stSet = Store.state.settings;
   const hasOwner = !!(String(stSet.ownerName || "").trim() || String(stSet.ownerPhone || "").trim());
-  const ledger = filterStatementLedger(Store.ledger(p.id), range).reverse();
-  const periodIn = ledger.reduce((s, r) => s + (r.dir === "credit" ? Number(r.amount) || 0 : 0), 0);
-  const periodOut = ledger.reduce((s, r) => s + (r.dir !== "credit" ? Number(r.amount) || 0 : 0), 0);
+  const ledger = filterStatementLedger(Store.ledger(p.id), range)
+    .filter((r) => r.type !== "advance_adjust")
+    .reverse();
+  const isVendor = p.type === "vendor";
+  const inColumn = (r) => isVendor
+    ? (r.type === "invoice" || r.type === "bill" || r.type === "advance_return" || r.dir === "credit")
+    : r.dir === "credit";
+  const periodIn = ledger.reduce((s, r) => s + (inColumn(r) ? Number(r.amount) || 0 : 0), 0);
+  const periodOut = ledger.reduce((s, r) => s + (!inColumn(r) ? Number(r.amount) || 0 : 0), 0);
   const lines = [];
   for (const r of ledger) {
     const tag = r.type === "invoice" ? "Invoice"
@@ -444,9 +451,9 @@ export function statementLines(p, range = null) {
   const totals = p.type === "vendor"
     ? [
         `Total bills: ${money(st.billsTotal || 0)}`,
-        `Total paid: ${money(st.paid)}`,
-        `Total received: ${money(st.received)}`,
+        `Bills paid: ${money(st.billsPaid || 0)}`,
         st.advance > 0.5 ? `Advance baqi: ${money(st.advance)}` : "",
+        st.received > 0.5 ? `Total received: ${money(st.received)}` : "",
       ].filter(Boolean)
     : [
         `Total invoice: ${money(st.invoiced)}`,
@@ -498,28 +505,49 @@ export function statementPdfPeriod(range = null) {
   return `${from} TO ${to}`;
 }
 
+/** Statement PDF ke balance column ke liye har row ka asar. */
+function statementRowSign(r, partyType) {
+  if (r.type === "invoice" || r.type === "bill") return 1;
+  if (r.type === "advance_adjust") return 0;
+  if (partyType === "vendor") {
+    // vendor: invoice/bill payable barhate hain; payment/advance kam karte hain;
+    // advance wapas aur credit entries payable wapis barhate hain
+    if (r.type === "advance") return -1;
+    if (r.type === "advance_return") return 1;
+    return r.dir === "credit" ? 1 : -1;
+  }
+  // customer: invoice barhata hai; wasooli aur refund dono baqi kam karte hain
+  return -1;
+}
+
 /** Designed PDF ke liye structured rows — text share se alag layout. */
 export function statementPdfData(p, range = null) {
   const st = Store.partyStats(p.id);
   const owner = Store.ownerInfo();
   const stSet = Store.state.settings;
   const hasOwner = !!(String(stSet.ownerName || "").trim() || String(stSet.ownerPhone || "").trim());
-  const ledger = filterStatementLedger(Store.ledger(p.id), range).reverse();
-  const periodIn = ledger.reduce((s, r) => s + (r.dir === "credit" ? Number(r.amount) || 0 : 0), 0);
-  const periodOut = ledger.reduce((s, r) => s + (r.dir !== "credit" ? Number(r.amount) || 0 : 0), 0);
+  const ledger = filterStatementLedger(Store.ledger(p.id), range)
+    .filter((r) => r.type !== "advance_adjust")
+    .reverse();
+  const isVendor = p.type === "vendor";
+  const inColumn = (r) => isVendor
+    ? (r.type === "invoice" || r.type === "bill" || r.type === "advance_return" || r.dir === "credit")
+    : r.dir === "credit";
+  const periodIn = ledger.reduce((s, r) => s + (inColumn(r) ? Number(r.amount) || 0 : 0), 0);
+  const periodOut = ledger.reduce((s, r) => s + (!inColumn(r) ? Number(r.amount) || 0 : 0), 0);
   let running = Number(p.opening) || 0;
 
   const rows = ledger.map((r) => {
     const tag = r.type === "invoice" ? "Invoice"
-      : r.type === "credit" ? "Received"
+      : r.type === "credit" ? (isVendor ? "Received" : "Received")
       : r.type === "bill" ? "Bill"
       : r.type === "advance" ? "Advance diya"
       : r.type === "advance_return" ? "Advance wasool"
       : r.type === "advance_adjust" ? "Bill sy katwa"
       : "Paid";
     const amount = Number(r.amount) || 0;
-    const isIn = r.dir === "credit";
-    running += isIn ? -amount : amount;
+    const isIn = inColumn(r);
+    running += statementRowSign(r, p.type) * amount;
     const hasItems = r.type === "invoice" || r.type === "bill";
     return {
       date: r.date ? statementPdfDate(r.date) : "",
@@ -555,6 +583,8 @@ export function statementPdfData(p, range = null) {
     openingLabel: "Opening balance",
     openingValue: money(Number(p.opening) || 0),
     totals: { out: money(periodOut), in: money(periodIn) },
+    outLabel: isVendor ? "PAID OUT" : "OUT",
+    inLabel: isVendor ? "BILL IN" : "IN",
     balanceLabel,
     balanceValue,
   };

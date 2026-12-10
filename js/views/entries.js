@@ -884,7 +884,7 @@ export function openAdvanceDetail(id) {
       <div class="card pad" style="margin-bottom:12px">
         <div style="display:flex;justify-content:space-between;font-size:12.5px;color:var(--muted);padding:3px 0"><span>Vendor</span><b style="color:var(--text)">${esc(a.vendorName || "—")}</b></div>
         <div style="display:flex;justify-content:space-between;font-size:12.5px;color:var(--muted);padding:3px 0"><span>Wapas mila</span><b class="amt-in">${money(st.returned)}</b></div>
-        <div style="display:flex;justify-content:space-between;font-size:12.5px;color:var(--muted);padding:3px 0"><span>Bill mein katwa</span><b class="amt-in">${money(st.adjusted)}</b></div>
+        <div style="display:flex;justify-content:space-between;font-size:12.5px;color:var(--muted);padding:3px 0"><span>Bill / invoice mein katwa</span><b class="amt-in">${money(st.adjusted)}</b></div>
         <div style="display:flex;justify-content:space-between;font-size:14px;padding:7px 0 2px;border-top:1px solid var(--line);margin-top:6px"><span>Baqi advance</span><b class="${st.open > 0.5 ? "amt-due" : "amt-in"}">${money(st.open)}</b></div>
       </div>
       <div class="section-head" style="margin-bottom:4px"><div class="section-title">Tafseel <small>· ${events.length}</small></div></div>
@@ -905,22 +905,40 @@ export function openAdvanceDetail(id) {
     sheet.close();
     setTimeout(() => {
       const bills = Store.vendorBillsFor(a.vendorId)
-        .map((b) => ({ b, due: (Number(b.amount) || 0) - Store.billPaid(b.id) }))
+        .map((b) => {
+          const total = Number(b.amount) || 0;
+          return {
+            id: b.id, kind: "bill", date: b.date, total,
+            title: b.orderTitle || b.orderNo || "Vendor bill",
+            due: total - Store.billPaid(b.id),
+          };
+        })
         .filter((x) => x.due > 0.5);
-      if (!bills.length) return toast("Is vendor ka koi baqi bill nahi", "err");
+      const invoices = Store.state.invoices
+        .filter((inv) => inv.partyId === a.vendorId)
+        .map((inv) => {
+          const total = Number(inv.total) || 0;
+          return {
+            id: inv.id, kind: "invoice", date: inv.date, total,
+            title: inv.no || "Invoice",
+            due: total - Store.invoiceAdvanceAdjusted(inv.id),
+          };
+        })
+        .filter((x) => x.due > 0.5);
+      const all = [...invoices, ...bills].sort((x, y) => (x.date === y.date ? 0 : x.date < y.date ? 1 : -1));
+      if (!all.length) return toast("Is vendor ka koi baqi bill ya invoice nahi", "err");
       openPicker({
-        title: "Bill select karain",
-        items: bills.map(({ b, due }) => ({
-          id: b.id,
-          title: b.orderTitle || b.orderNo || "Vendor bill",
-          sub: `${fmtDate(b.date)} · Bill ${money(b.amount)} · Baqi ${money(due)}`,
-          right: `<span class="amt-due">${money(due)}</span>`,
+        title: "Bill ya invoice select karain",
+        items: all.map((x) => ({
+          id: x.id,
+          title: `${x.title} · ${x.kind === "invoice" ? "Invoice" : "Bill"}`,
+          sub: `${fmtDate(x.date)} · Total ${money(x.total)} · Baqi ${money(x.due)}`,
+          right: `<span class="amt-due">${money(x.due)}</span>`,
         })),
         onPick: (it) => {
           if (!it) return;
-          const bill = Store.vendorBill(it.id);
-          const due = (Number(bill?.amount) || 0) - Store.billPaid(it.id);
-          setTimeout(() => openAdvanceAmountSheet(a.id, "adjust", Math.min(st.open, due), it.id), 180);
+          const due = Math.min(st.open, it.due);
+          setTimeout(() => openAdvanceAmountSheet(a.id, "adjust", due, it.id), 180);
         },
       });
     }, 180);

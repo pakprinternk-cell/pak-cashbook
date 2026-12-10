@@ -281,13 +281,15 @@ export function createStatementPdf(data = {}) {
   let cmds = [];
   let y = 0;
 
+  const outLabel = String(d.outLabel || "OUT");
+  const inLabel = String(d.inLabel || "IN");
   const tableHeader = (cmd, top) => {
     rect(cmd, MARGIN, top, PAGE_W - 2 * MARGIN, 22, C.header, C.line);
     columnLines(cmd, top, 22);
     text(cmd, MARGIN + 6, top + 15, "DATE", { size: 7.5, bold: true, color: C.muted, maxW: 56 });
     text(cmd, MARGIN + 62, top + 15, "DESCRIPTION", { size: 7.5, bold: true, color: C.muted, maxW: 190 });
-    text(cmd, 360, top + 15, "OUT", { size: 7.5, bold: true, color: C.muted, align: "right", maxW: 58 });
-    text(cmd, 432, top + 15, "IN", { size: 7.5, bold: true, color: C.muted, align: "right", maxW: 58 });
+    text(cmd, 360, top + 15, outLabel, { size: 7.5, bold: true, color: C.muted, align: "right", maxW: 58 });
+    text(cmd, 432, top + 15, inLabel, { size: 7.5, bold: true, color: C.muted, align: "right", maxW: 58 });
     text(cmd, PAGE_W - MARGIN - 6, top + 15, "BALANCE", { size: 7.5, bold: true, color: C.muted, align: "right", maxW: 70 });
   };
 
